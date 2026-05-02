@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, PieChart, Pie, Legend,
 } from 'recharts';
@@ -33,11 +33,79 @@ export default function Calculator({ onBookSession }) {
   const [creditCardMonthly, setCreditCardMonthly] = useState(0);
   const [otherDebtMonthly, setOtherDebtMonthly] = useState(0);
   const [drivingTeens, setDrivingTeens] = useState(0);
+  const [pulse, setPulse] = useState(0);
+  const [insight, setInsight] = useState('');
+  const [insightLoading, setInsightLoading] = useState(false);
+  const [insightError, setInsightError] = useState('');
+  const [notionData, setNotionData] = useState(null);
+  const snapshotRef = useRef(null);
 
   const result = useMemo(() => calculateBudget({
     stateKey, adults, kids, insurance, housingType, vehicles, hasNewCar,
     studentLoanMonthly, creditCardMonthly, otherDebtMonthly, drivingTeens, isSingleParent,
   }), [stateKey, adults, kids, insurance, housingType, vehicles, hasNewCar, studentLoanMonthly, creditCardMonthly, otherDebtMonthly, drivingTeens, isSingleParent]);
+
+  useEffect(() => { setPulse(p => p + 1); }, [result.grossIncomeNeeded]);
+
+  // Fetch Notion benchmark data once on mount
+  useEffect(() => {
+    fetch('/api/insights')
+      .then((r) => r.json())
+      .then((d) => setNotionData(d.data || []))
+      .catch(() => setNotionData([]));
+  }, []);
+
+  // Debounced fire-and-forget snapshot save whenever the calculation changes
+  useEffect(() => {
+    if (snapshotRef.current) clearTimeout(snapshotRef.current);
+    snapshotRef.current = setTimeout(() => {
+      fetch('/api/snapshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stateKey,
+          adults,
+          kidsCount: kids.length,
+          kidsAges: kids,
+          grossIncomeNeeded: result.grossIncomeNeeded,
+          monthlyTotal: result.monthly.total,
+          audience: null,
+        }),
+      }).catch(() => {});
+    }, 3000);
+    return () => clearTimeout(snapshotRef.current);
+  }, [result.grossIncomeNeeded]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const stateInsights = useMemo(() => {
+    if (!notionData) return [];
+    return notionData.filter((r) => r.state === result.state.name || r.state === stateKey);
+  }, [notionData, result.state.name, stateKey]);
+
+  const askClaude = async () => {
+    setInsightLoading(true); setInsightError(''); setInsight('');
+    try {
+      const prompt = `You are an editorial writer for a civic-tech affordability publication. In 2-3 short paragraphs of crisp, plain-English prose (no bullet points, no headers), explain what these numbers mean for a real family. Don't restate every figure — pick the 2 most striking ones and contextualize. End with one sentence about what policy lever would most change this picture.
+
+Family: ${adults} adult(s)${isSingleParent && kids.length ? ', single parent' : ''} with ${kids.length} child${kids.length === 1 ? '' : 'ren'}${kids.length ? ` (ages ${kids.join(', ')})` : ''} in ${result.state.name}.
+Insurance: ${insurance}. Housing: ${housingType}. Vehicles: ${vehicles}${drivingTeens ? `, ${drivingTeens} driving teen(s)` : ''}.
+Annual income required: ${fmt(result.grossIncomeNeeded)} (${(result.grossIncomeNeeded/2080).toFixed(2)}/hr).
+State median income: ${fmt(result.medianIncome)}.
+Gap: ${result.affordabilityGap >= 0 ? 'surplus of ' : 'shortfall of '}${fmt(Math.abs(result.affordabilityGap))}.
+Top monthly costs: housing ${fmt(result.monthly.housing)}, childcare ${fmt(result.monthly.childcare)}, healthcare ${fmt(result.monthly.healthcare)}, transport ${fmt(result.monthly.carPayments + result.monthly.autoInsurance + result.monthly.fuelMaintenance + result.monthly.teenDriver)}.`;
+      const res = await fetch('/api/claude', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      });
+      if (!res.ok) throw new Error('Request failed');
+      const data = await res.json();
+      setInsight(data.text);
+    } catch {
+      setInsightError('Claude is unreachable right now. Try again in a moment.');
+    } finally {
+      setInsightLoading(false);
+    }
+  };
 
   const applyPreset = (key) => {
     const p = PRESETS[key];
@@ -180,7 +248,7 @@ export default function Calculator({ onBookSession }) {
       {/* BOTTOM LINE */}
       <section style={{ marginBottom: '32px' }}>
         <SectionLabel num="02">The Bottom Line</SectionLabel>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+        <div key={pulse} className="fade-in" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
           <StatCard label="Annual Income Required" value={fmt(result.grossIncomeNeeded)} sublabel="Pre-tax, all expenses" accent={COLORS.rust} />
           <StatCard label="Monthly Total" value={fmt(result.monthly.total)} sublabel="All categories" accent={COLORS.wine} />
           <StatCard label="State Median Income" value={fmt(result.medianIncome)} sublabel={result.state.name} />
@@ -188,6 +256,65 @@ export default function Calculator({ onBookSession }) {
           <StatCard label="Hourly Wage Equivalent" value={`$${(result.grossIncomeNeeded / 2080).toFixed(2)}`} sublabel="Per worker, full-time" />
         </div>
       </section>
+
+      {/* NOTION STATE BENCHMARKS */}
+      {stateInsights.length > 0 && (() => {
+        const si = stateInsights[0];
+        return (
+          <section style={{ marginBottom: '32px' }}>
+            <SectionLabel>Notion Benchmark — {result.state.name}{si.familyType ? ` · ${si.familyType}` : ''}</SectionLabel>
+            <div style={{ background: COLORS.cream, border: `1px solid ${COLORS.ink}`, padding: '20px 24px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '16px', marginBottom: si.dataSource ? '14px' : 0 }}>
+                {si.annualLivingWage != null && (
+                  <div>
+                    <div style={{ fontSize: '10px', letterSpacing: '0.16em', textTransform: 'uppercase', fontWeight: 600, opacity: 0.7, marginBottom: '4px', fontFamily: 'Inter, sans-serif' }}>Benchmark Living Wage</div>
+                    <div style={{ fontFamily: '"Playfair Display", Georgia, serif', fontSize: '22px', fontWeight: 700 }}>{fmt(si.annualLivingWage)}</div>
+                    <div style={{ fontSize: '11px', fontStyle: 'italic', opacity: 0.65, fontFamily: 'Georgia, serif' }}>per year</div>
+                  </div>
+                )}
+                {si.adultsWithMedicalDebtPct != null && (
+                  <div>
+                    <div style={{ fontSize: '10px', letterSpacing: '0.16em', textTransform: 'uppercase', fontWeight: 600, opacity: 0.7, marginBottom: '4px', fontFamily: 'Inter, sans-serif' }}>Medical Debt</div>
+                    <div style={{ fontFamily: '"Playfair Display", Georgia, serif', fontSize: '22px', fontWeight: 700, color: COLORS.wine }}>{si.adultsWithMedicalDebtPct}%</div>
+                    <div style={{ fontSize: '11px', fontStyle: 'italic', opacity: 0.65, fontFamily: 'Georgia, serif' }}>adults in state (KFF)</div>
+                  </div>
+                )}
+                {si.annualChildcareCost != null && (
+                  <div>
+                    <div style={{ fontSize: '10px', letterSpacing: '0.16em', textTransform: 'uppercase', fontWeight: 600, opacity: 0.7, marginBottom: '4px', fontFamily: 'Inter, sans-serif' }}>State Childcare</div>
+                    <div style={{ fontFamily: '"Playfair Display", Georgia, serif', fontSize: '22px', fontWeight: 700, color: COLORS.ochre }}>{fmt(si.annualChildcareCost)}</div>
+                    <div style={{ fontSize: '11px', fontStyle: 'italic', opacity: 0.65, fontFamily: 'Georgia, serif' }}>per year (avg family)</div>
+                  </div>
+                )}
+                {si.affordabilityGap != null && (
+                  <div>
+                    <div style={{ fontSize: '10px', letterSpacing: '0.16em', textTransform: 'uppercase', fontWeight: 600, opacity: 0.7, marginBottom: '4px', fontFamily: 'Inter, sans-serif' }}>Affordability Gap</div>
+                    <div style={{ fontFamily: '"Playfair Display", Georgia, serif', fontSize: '22px', fontWeight: 700, color: si.affordabilityGap < 0 ? COLORS.wine : COLORS.forest }}>
+                      {si.affordabilityGap < 0 ? '−' : '+'}{fmt(Math.abs(si.affordabilityGap))}
+                    </div>
+                    <div style={{ fontSize: '11px', fontStyle: 'italic', opacity: 0.65, fontFamily: 'Georgia, serif' }}>median vs. required</div>
+                  </div>
+                )}
+                {si.medianHouseholdIncome != null && (
+                  <div>
+                    <div style={{ fontSize: '10px', letterSpacing: '0.16em', textTransform: 'uppercase', fontWeight: 600, opacity: 0.7, marginBottom: '4px', fontFamily: 'Inter, sans-serif' }}>Median Income</div>
+                    <div style={{ fontFamily: '"Playfair Display", Georgia, serif', fontSize: '22px', fontWeight: 700 }}>{fmt(si.medianHouseholdIncome)}</div>
+                    <div style={{ fontSize: '11px', fontStyle: 'italic', opacity: 0.65, fontFamily: 'Georgia, serif' }}>household (ACS)</div>
+                  </div>
+                )}
+              </div>
+              {(si.dataSource || si.dataYear || si.lastUpdated) && (
+                <div style={{ fontSize: '11px', fontStyle: 'italic', fontFamily: 'Georgia, serif', opacity: 0.6, borderTop: `1px dashed ${COLORS.ink}44`, paddingTop: '10px' }}>
+                  {si.dataSource && `Source: ${si.dataSource}`}
+                  {si.dataYear && ` (${si.dataYear})`}
+                  {si.lastUpdated && ` · Updated ${new Date(si.lastUpdated).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`}
+                  {si.notes && ` · ${si.notes}`}
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* CHARTS */}
       <section style={{ marginBottom: '32px' }}>
@@ -271,10 +398,59 @@ export default function Calculator({ onBookSession }) {
         </section>
       )}
 
+      {/* CLAUDE INSIGHT */}
+      <section style={{ marginBottom: '32px' }}>
+        <SectionLabel num="05">Editorial Read — by Claude</SectionLabel>
+        <div style={{ border: `1px solid ${COLORS.ink}`, background: COLORS.paper, padding: '24px' }}>
+          {!insight && !insightLoading && (
+            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+              <p style={{ fontFamily: 'Georgia, serif', fontStyle: 'italic', fontSize: '14.5px', lineHeight: 1.6, opacity: 0.85, margin: 0, flex: 1, minWidth: 280 }}>
+                Ask Claude to write a short editorial read on this family's numbers — the kind of prose you'd quote in a brief or a story.
+              </p>
+              <button onClick={askClaude} style={{
+                fontFamily: 'Inter, sans-serif', fontSize: '11px', letterSpacing: '0.18em',
+                textTransform: 'uppercase', fontWeight: 700, padding: '12px 20px',
+                cursor: 'pointer', background: COLORS.ink, color: COLORS.paper, border: 'none',
+              }}>
+                Generate Insight →
+              </button>
+            </div>
+          )}
+          {insightLoading && (
+            <div style={{ fontFamily: 'Georgia, serif', fontStyle: 'italic', fontSize: '14.5px', opacity: 0.7 }}>
+              Claude is reading the numbers…
+            </div>
+          )}
+          {insightError && (
+            <div style={{ fontFamily: 'Inter, sans-serif', fontSize: '13px', color: COLORS.wine, padding: '8px 0' }}>{insightError}</div>
+          )}
+          {insight && (
+            <div className="fade-in">
+              <div style={{ fontSize: '10px', letterSpacing: '0.22em', textTransform: 'uppercase', fontWeight: 600, opacity: 0.6, marginBottom: 10 }}>
+                Generated by Claude · {new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+              </div>
+              <div style={{ fontFamily: 'Georgia, serif', fontSize: '15.5px', lineHeight: 1.75, whiteSpace: 'pre-wrap' }}>{insight}</div>
+              <div style={{ marginTop: 18, display: 'flex', gap: 10 }}>
+                <button onClick={askClaude} style={{
+                  fontFamily: 'Inter, sans-serif', fontSize: '10px', letterSpacing: '0.18em',
+                  textTransform: 'uppercase', fontWeight: 700, padding: '8px 14px',
+                  cursor: 'pointer', background: 'transparent', color: COLORS.ink, border: `1px solid ${COLORS.ink}`,
+                }}>Regenerate</button>
+                <button onClick={() => navigator.clipboard?.writeText(insight)} style={{
+                  fontFamily: 'Inter, sans-serif', fontSize: '10px', letterSpacing: '0.18em',
+                  textTransform: 'uppercase', fontWeight: 700, padding: '8px 14px',
+                  cursor: 'pointer', background: 'transparent', color: COLORS.ink, border: `1px solid ${COLORS.ink}`,
+                }}>Copy</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* TRANSPORT BREAKDOWN */}
       {vehicles > 0 && (
         <section style={{ marginBottom: '32px' }}>
-          <SectionLabel num="05">Transportation Detail</SectionLabel>
+          <SectionLabel num="06">Transportation Detail</SectionLabel>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
             <StatCard label="Car Payments" value={fmt(result.monthly.carPayments)} sublabel={`${vehicles} × ${hasNewCar ? '$700' : '$510'}/mo`} accent={COLORS.navy} />
             <StatCard label="Auto Insurance" value={fmt(result.monthly.autoInsurance)} sublabel={`${result.state.name}: ${fmt(result.state.autoIns)}/vehicle`} accent={COLORS.forest} />

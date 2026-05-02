@@ -80,7 +80,7 @@ export default function Home() {
         </div>
       </nav>
 
-      <main style={{ maxWidth: '1320px', margin: '0 auto', padding: '40px 28px' }}>
+      <main id="top" style={{ maxWidth: '1320px', margin: '0 auto', padding: '40px 28px' }}>
         {/* MASTHEAD */}
         <header style={{
           borderBottom: `3px double ${COLORS.ink}`,
@@ -183,7 +183,7 @@ export default function Home() {
         <Calculator onBookSession={() => openBooking('legislator')} />
 
         {/* THREE AUDIENCES */}
-        <section style={{ marginBottom: '48px' }}>
+        <section id="audiences" style={{ marginBottom: '48px', scrollMarginTop: '80px' }}>
           <div style={{
             display: 'flex',
             alignItems: 'baseline',
@@ -263,6 +263,74 @@ export default function Home() {
               </div>
             ))}
           </div>
+        </section>
+
+        {/* METHODOLOGY TEASER */}
+        <section id="methodology" style={{ marginBottom: '48px', scrollMarginTop: '80px' }}>
+          <div style={{
+            display: 'flex',
+            alignItems: 'baseline',
+            gap: '14px',
+            marginBottom: '20px',
+            borderBottom: `2px solid ${COLORS.ink}`,
+            paddingBottom: '10px',
+          }}>
+            <span style={{ fontFamily: '"Playfair Display", Georgia, serif', fontSize: '14px', fontStyle: 'italic', opacity: 0.6 }}>§ 07</span>
+            <span style={{ fontFamily: 'Inter, sans-serif', fontSize: '11px', letterSpacing: '0.22em', textTransform: 'uppercase', fontWeight: 600 }}>The Data Behind the Numbers</span>
+          </div>
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            gap: '12px',
+            marginBottom: '20px',
+          }}>
+            {[
+              { source: 'MIT Living Wage Calculator', detail: 'County-level living wage, required annual income, and basic-needs cost by family composition.' },
+              { source: 'USDA CNPP Thrifty Food Plan', detail: 'Monthly food cost benchmarks by age group and household size, updated annually.' },
+              { source: 'KFF State Health Facts', detail: 'Insurance premiums, deductibles, medical-debt penetration by state, and Medicaid enrollment.' },
+              { source: 'CMS National Health Expenditure', detail: 'Per-capita healthcare spending, including the 2024 figure of $15,474.' },
+              { source: 'HHS-ACF Child Care Affordability', detail: 'Center-based and family childcare costs by age group and state, used in 50-state comparisons.' },
+              { source: 'BLS Consumer Expenditure Survey', detail: 'Household transportation, housing, and miscellaneous spending benchmarks.' },
+              { source: 'Experian Automotive Finance', detail: 'New and used vehicle loan data including the Q4 2025 average payment of $767.' },
+              { source: 'U.S. Census Bureau ACS', detail: 'Median household income and poverty-rate data by state and county.' },
+            ].map((item) => (
+              <div key={item.source} style={{
+                borderLeft: `2px solid ${COLORS.rust}`,
+                paddingLeft: '14px',
+                paddingTop: '4px',
+                paddingBottom: '4px',
+              }}>
+                <div style={{
+                  fontFamily: 'Inter, sans-serif',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  letterSpacing: '0.05em',
+                  marginBottom: '4px',
+                }}>
+                  {item.source}
+                </div>
+                <div style={{
+                  fontFamily: 'Georgia, serif',
+                  fontStyle: 'italic',
+                  fontSize: '12.5px',
+                  lineHeight: 1.55,
+                  opacity: 0.8,
+                }}>
+                  {item.detail}
+                </div>
+              </div>
+            ))}
+          </div>
+          <Link href="/methodology" style={{
+            fontFamily: 'Inter, sans-serif',
+            fontSize: '11px',
+            letterSpacing: '0.18em',
+            textTransform: 'uppercase',
+            fontWeight: 700,
+            borderBottom: `1px solid ${COLORS.ink}`,
+          }}>
+            Read full methodology →
+          </Link>
         </section>
 
         {/* FOOTER */}

@@ -87,27 +87,40 @@ export async function scheduleConsultation({
 
 /**
  * Get the next 10 available 30-min slots on weekdays, 9am–5pm PT.
+ * Uses Intl.DateTimeFormat to evaluate day/hour in PT regardless of server TZ.
  */
 export async function getAvailableSlots() {
+  const ptFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    weekday: 'short',
+    hour: 'numeric',
+    hour12: false,
+  });
+
   const slots = [];
-  const now = new Date();
-  let cursor = new Date(now);
-  cursor.setHours(cursor.getHours() + 24);
+  let cursor = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  // Round up to next 30-min boundary
+  const m = cursor.getMinutes();
+  cursor.setMinutes(m < 30 ? 30 : 60, 0, 0);
 
-  while (slots.length < 10) {
-    const day = cursor.getDay();
-    const hour = cursor.getHours();
+  let safety = 0;
+  while (slots.length < 10 && safety++ < 300) {
+    const parts = ptFmt.formatToParts(cursor);
+    const weekday = parts.find((p) => p.type === 'weekday')?.value ?? '';
+    const hour = parseInt(parts.find((p) => p.type === 'hour')?.value ?? '0', 10) % 24;
 
-    if (day !== 0 && day !== 6 && hour >= 9 && hour < 17) {
+    if (weekday !== 'Sun' && weekday !== 'Sat' && hour >= 9 && hour < 17) {
       slots.push(new Date(cursor));
     }
-
-    cursor.setMinutes(cursor.getMinutes() + 30);
-    if (cursor.getHours() >= 17) {
-      cursor.setDate(cursor.getDate() + 1);
-      cursor.setHours(9, 0, 0, 0);
-    }
+    cursor = new Date(cursor.getTime() + 30 * 60 * 1000);
   }
 
-  return slots.map((d) => ({ iso: d.toISOString(), label: d.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles' }) }));
+  return slots.map((d) => ({
+    iso: d.toISOString(),
+    label: d.toLocaleString('en-US', {
+      weekday: 'short', month: 'short', day: 'numeric',
+      hour: 'numeric', minute: '2-digit',
+      timeZone: 'America/Los_Angeles',
+    }),
+  }));
 }
